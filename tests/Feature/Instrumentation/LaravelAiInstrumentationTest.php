@@ -384,16 +384,27 @@ it('fails the execute_tool span when the tool throws', function () {
     AiTestWeatherTool::$fail = true;
     fakeWeatherRun();
 
-    expect(fn () => (new AiTestAssistant)->prompt('Weather?', provider: 'openai', model: 'gpt-test'))
-        ->toThrow(RuntimeException::class, 'weather service down');
+    $thrown = null;
+    try {
+        (new AiTestAssistant)->prompt('Weather?', provider: 'openai', model: 'gpt-test');
+    } catch (Throwable $e) {
+        $thrown = $e;
+    }
 
     $spans = aiSpans($this->collector);
     $tool = aiSpan($spans, 'execute_tool AiTestWeatherTool');
 
+    // The tool call failed either way. From laravel/ai 1.4 the failure goes
+    // back to the model and the run carries on; earlier releases end the run.
     expect($tool->status())->toBe(SpanStatus::Error)
         ->and($tool->attributes()['error.type'])->toBe(RuntimeException::class)
-        ->and(aiSpan($spans, 'invoke_agent AiTestAssistant')->status())->toBe(SpanStatus::Error)
+        ->and(aiSpan($spans, 'invoke_agent AiTestAssistant')->status() === SpanStatus::Error)->toBe($thrown !== null)
         ->and(Telemetry::currentSpan())->toBeNull();
+
+    if ($thrown !== null) {
+        expect($thrown)->toBeInstanceOf(RuntimeException::class)
+            ->and($thrown->getMessage())->toBe('weather service down');
+    }
 });
 
 it('gives each failover attempt its own invoke_agent span', function () {
