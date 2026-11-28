@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Cbox\Telemetry\Tracing;
 
+use Cbox\Telemetry\Support\ExceptionArguments;
 use Cbox\Telemetry\Support\FailSafe;
 use Cbox\Telemetry\Support\Ids;
 use Cbox\Telemetry\Support\Overhead;
@@ -74,6 +75,9 @@ final class Tracer
         // call an application can have written, and slipping an int
         // into third position turns it into a TypeError on upgrade.
         private readonly int $maxBufferBytes = 33_554_432,
+        private readonly string $basePath = '',
+        private readonly bool $exceptionSource = false,
+        private readonly ?ExceptionArguments $exceptionArguments = null,
     ) {}
 
     /**
@@ -297,6 +301,9 @@ final class Tracer
             attributes: $attributes,
             onEnd: fn (Span $span) => $this->finish($span),
             links: $links,
+            basePath: $this->basePath,
+            exceptionSource: $this->exceptionSource,
+            exceptionArguments: $this->exceptionArguments,
         );
 
         if ($this->measureSpanResources && $span->sampled) {
@@ -344,6 +351,9 @@ final class Tracer
             sampled: $this->sampled,
             attributes: $attributes,
             onEnd: fn (Span $span) => $this->finish($span),
+            basePath: $this->basePath,
+            exceptionSource: $this->exceptionSource,
+            exceptionArguments: $this->exceptionArguments,
         );
 
         if ($this->measureSpanResources && $span->sampled) {
@@ -426,6 +436,9 @@ final class Tracer
             attributes: $attributes,
             onEnd: fn (Span $ended) => $this->finish($ended),
             startUnixNano: $start,
+            basePath: $this->basePath,
+            exceptionSource: $this->exceptionSource,
+            exceptionArguments: $this->exceptionArguments,
         );
 
         if ($detail) {

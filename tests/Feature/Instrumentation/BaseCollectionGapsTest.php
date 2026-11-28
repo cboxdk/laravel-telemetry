@@ -528,13 +528,37 @@ it('corrects the method as well as the host when a callback rewrites the request
         ->withRequestMiddleware(fn ($request) => $request
             ->withMethod('POST')
             ->withUri(new Uri('https://actual.example/new')))
-        ->get('https://configured.example/old');
+        ->get('http://configured.example:8080/old');
 
     $span = allSpans($this->collector)->where('kind', SpanKind::Client)->first();
 
     expect($span->name)->toBe('POST actual.example')
         ->and($span->attributes()['http.request.method'])->toBe('POST')
-        ->and($span->attributes()['server.address'])->toBe('actual.example');
+        ->and($span->attributes()['server.address'])->toBe('actual.example')
+        ->and($span->attributes()['server.port'])->toBe(443)
+        ->and($span->attributes()['url.scheme'])->toBe('https')
+        ->and($span->attributes()['url.full'])->toBe('https://actual.example/new');
+});
+
+it('corrects scheme port and query even when method host and path do not change', function () {
+    $http = Http::setHandler(function ($request, array $options) {
+        $options['on_stats'](new TransferStats($request, null, 0.01, null, []));
+
+        return Create::rejectionFor(new ConnectException('Connection refused', $request));
+    })
+        ->withRequestMiddleware(fn ($request) => $request->withUri(new Uri('https://same.example:8443/path?token=secret-value')));
+
+    try {
+        $http->get('http://same.example/path?page=1');
+    } catch (ConnectionException) {
+    }
+
+    $span = allSpans($this->collector)->where('kind', SpanKind::Client)->last();
+    expect($span->attributes()['url.scheme'])->toBe('https')
+        ->and($span->attributes()['server.port'])->toBe(8443)
+        ->and($span->attributes()['url.full'])->toContain('https://same.example:8443/path')
+        ->and($span->attributes()['url.full'])->not->toContain('secret-value', 'page=1')
+        ->and($span->status())->toBe(SpanStatus::Error);
 });
 
 it('marks a rejection as a failure whatever it was rejected with', function () {

@@ -28,6 +28,7 @@ weight: 5
   are *not* included, so values stay out of traces by default.
 - **Exception events** on spans carry the message and stack trace. If your
   exception messages can contain user data, sanitize at the source.
+- **Exception arguments** require an explicit opt-in and parameter-name allowlist; they are redacted before buffering, with mandatory credential rules and `#[SensitiveParameter]` protection. See [capture limits and PHP memory exposure](../core-concepts/traces.md#opt-in-exception-arguments). Objects and local variables are not captured. An allowlisted business value can still be sensitive; review the allowlist and application-specific redaction policy.
 - **Events** contain exactly the attributes you pass. Treat
   `Telemetry::event()` payloads like log lines: no secrets.
 - **Request spans** capture only allowlisted headers
@@ -66,8 +67,9 @@ Telemetry::redactUsing(function (string $key, string $value): ?string {
 
 Configure under `telemetry.redaction` (`keys`, `patterns`,
 `replacement`, `enabled`) — extend the defaults via
-`Redactor::defaultKeys()` / `defaultPatterns()`. A broken pattern or
-hook never breaks telemetry; it is skipped. Metric *labels* are not run
+`Redactor::defaultKeys()` / `defaultPatterns()`. A pattern that cannot compile
+is skipped; a throwing custom hook withholds the affected value instead of
+letting it through. Metric *labels* are not run
 through the engine — they are bounded dimensions by design and must
 never contain user data in the first place.
 

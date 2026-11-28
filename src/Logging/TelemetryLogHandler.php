@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Cbox\Telemetry\Logging;
 
 use Cbox\Telemetry\Events\TelemetryEvent;
+use Cbox\Telemetry\Support\ExceptionArguments;
+use Cbox\Telemetry\Support\ExceptionAttributes;
 use Cbox\Telemetry\Support\FailSafe;
 use Cbox\Telemetry\TelemetryManager;
 use Closure;
@@ -38,6 +40,9 @@ final class TelemetryLogHandler extends AbstractProcessingHandler
         Closure $telemetry,
         int|string|Level $level = Level::Debug,
         bool $bubble = true,
+        private readonly string $basePath = '',
+        private readonly bool $exceptionSource = false,
+        private readonly ?ExceptionArguments $exceptionArguments = null,
     ) {
         $this->resolveTelemetry = $telemetry;
 
@@ -110,8 +115,7 @@ final class TelemetryLogHandler extends AbstractProcessingHandler
             }
 
             if ($value instanceof \Throwable) {
-                $attributes['exception.type'] = $value::class;
-                $attributes['exception.message'] = $value->getMessage();
+                $attributes = array_replace($attributes, ExceptionAttributes::from($value, $this->basePath, $this->exceptionSource, $this->exceptionArguments));
 
                 continue;
             }

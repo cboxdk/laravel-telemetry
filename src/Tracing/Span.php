@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Cbox\Telemetry\Tracing;
 
+use Cbox\Telemetry\Support\ExceptionArguments;
 use Cbox\Telemetry\Support\ExceptionAttributes;
 use Cbox\Telemetry\Support\TraceParent;
 use Closure;
 use Throwable;
+use WeakReference;
 
 /**
  * A span. Spans are objects, never looked up by name — two concurrent
@@ -69,7 +71,8 @@ final class Span
 
     private bool $customName = false;
 
-    private ?int $recordedException = null;
+    /** @var WeakReference<Throwable>|null */
+    private ?WeakReference $recordedException = null;
 
     private SpanStatus $status = SpanStatus::Unset;
 
@@ -117,6 +120,9 @@ final class Span
         private readonly Closure $onEnd,
         ?int $startUnixNano = null,
         array $links = [],
+        private readonly string $basePath = '',
+        private readonly bool $exceptionSource = false,
+        private readonly ?ExceptionArguments $exceptionArguments = null,
     ) {
         // Through the same gate as setAttribute(). Assigning the array
         // straight through let `startSpan('x', attributes: $thousand)`
@@ -428,11 +434,11 @@ final class Span
      */
     public function noteException(Throwable $exception, bool $fail): self
     {
-        $id = spl_object_id($exception);
-
-        if ($this->recordedException !== $id) {
-            $this->recordedException = $id;
-            $this->record('exception', ExceptionAttributes::from($exception), reserved: true);
+        // PHP can reuse an object id immediately after a throwable dies.
+        // Compare the live object without retaining its arguments/object graph.
+        if ($this->recordedException?->get() !== $exception) {
+            $this->recordedException = WeakReference::create($exception);
+            $this->record('exception', ExceptionAttributes::from($exception, $this->basePath, $this->exceptionSource, $this->exceptionArguments), reserved: true);
         }
 
         if ($fail) {

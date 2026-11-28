@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in exception argument capture with an explicit parameter-name allowlist,
+  reflection-based names, SensitiveParameter protection, bounded values and
+  mandatory credential redaction before buffering. Reports, logs and spans share
+  the policy; unavailable PHP arguments and capture omissions are explicit.
+
+### Fixed
+
+- A throwing custom redaction hook now withholds the value instead of keeping it.
+- HTTP exception fingerprints include the typed request/response origin and
+  cURL errno or response status, including retained wrapper causes. Different
+  destinations and failure signals no longer share a callsite-only group.
+  New `exception.destination` and `exception.failure` attributes explain the
+  split. Existing records and issue state are not migrated; non-HTTP keys stay unchanged.
+- Capture structured frames, exception codes and bounded `previous` chains consistently
+  on report records, span events and telemetry-channel logs. Preserve the versioned
+  `exception.chain` JSON through per-field redaction instead of truncating the whole
+  document at the generic string cap. Mark omitted frames/causes/fields; retain the
+  first app callsite in long vendor stacks. Arguments remain absent by default
+  and never enter compatibility stack text. Source remains opt-in.
+- Span capture compares the last live throwable through a weak reference instead of
+  caching its reusable PHP object id. Sequential independent exceptions no longer
+  disappear when PHP recycles an id; repeated recording of the same object still deduplicates.
+- Outgoing HTTP spans refresh `url.full`, scheme and effective port together with
+  host, path and method after request-middleware rewrites, including failed calls
+  and scheme/port/query-only changes. The corrected URL still passes export redaction.
+
 ## [3.9.3] - 2026-11-06
 
 ### Fixed

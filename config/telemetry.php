@@ -1028,6 +1028,13 @@ return [
         // exception.
         'exception_source' => env('TELEMETRY_INSTRUMENT_EXCEPTION_SOURCE', false),
 
+        // Requires zend.exception_ignore_args=0 in the capturing PHP process.
+        // Default off; enabling alone captures no values until names are listed.
+        // Only exact parameter names (without $), never wildcards. Sensitive
+        // parameters and credential rules always win over this allowlist.
+        'exception_arguments' => env('TELEMETRY_INSTRUMENT_EXCEPTION_ARGUMENTS', false),
+        'exception_argument_allowlist' => [],
+
         // The following auto-activate when the package is installed
         // (class_exists-guarded) — never a hard dependency.
 

@@ -29,6 +29,10 @@ profiles, connection timing and crash records without owning any semantic.
 - [Events](docs/core-concepts/events.md): structured events vs span events vs metrics
 - [Logs](docs/core-concepts/logs.md): the telemetry log channel, severity mapping, trace correlation
 - [Naming](docs/core-concepts/naming.md): OTel semantic conventions, rules
+- [Outgoing HTTP failure context](docs/core-concepts/traces.md#outgoing-http-failure-context): exception events and destination on the same CLIENT span, request-middleware corrections, timing and redaction limits
+- [Exception frames and causes](docs/core-concepts/traces.md#exception-frames-and-causes): versioned exception.chain on reports/spans/logs, capture limits and omission markers, preserving previous when wrapping
+- [Opt-in exception arguments](docs/core-concepts/traces.md#opt-in-exception-arguments): PHP ini plus SDK opt-in and exact parameter allowlist, mandatory redaction before buffering, SensitiveParameter, bounded arrays, no objects/locals, unavailable/unresolved/limited states
+- [HTTP exception grouping](docs/core-concepts/traces.md#http-exception-grouping): typed destination and failure signals, unknown origins, new group IDs without historical backfill
 
 ## Cookbook
 

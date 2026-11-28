@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Cbox\Telemetry\Events\TelemetryEvent;
+use Cbox\Telemetry\Support\ExceptionAttributes;
 use Cbox\Telemetry\Support\Redactor;
 use Cbox\Telemetry\Tracing\Span;
 use Cbox\Telemetry\Tracing\SpanKind;
@@ -12,6 +13,33 @@ function redactor(array $config = []): Redactor
 {
     return Redactor::fromConfig($config);
 }
+
+it('redacts every cause without cutting the structured stack document at the text cap', function () {
+    $cause = new LogicException('connect https://alice:chain-password@host.example/path?token=chain-token');
+    $error = new RuntimeException(str_repeat('x', 300).' https://bob:outer-password@other.example', 0, $cause);
+    $attributes = ExceptionAttributes::from($error);
+    $redactor = redactor(['max_value_length' => 256]);
+    $redactor->redactUsing(fn (string $key, string $value) => $key === 'exception.message' ? str_replace('connect', 'dial', $value) : null);
+    $output = $redactor->attributes($attributes);
+    $chain = json_decode($output['exception.chain'], true, flags: JSON_THROW_ON_ERROR);
+
+    expect(strlen($output['exception.chain']))->toBeGreaterThan(4096)
+        ->and($chain['exceptions'][0]['message'])->toEndWith('… (truncated)')
+        ->and($chain['exceptions'][1]['message'])->toStartWith('dial https://')
+        ->and($chain['exceptions'][1]['frames'])->toHaveCount(count($cause->getTrace()) + 1)
+        ->and(json_encode($output))->not->toContain('chain-password', 'chain-token', 'outer-password');
+
+    $redactor->redactUsing(fn (string $key, string $value) => $key === 'exception.chain' ? '[policy withheld]' : null);
+    expect($redactor->attributes($attributes)['exception.chain'])->toBe('[policy withheld]');
+});
+
+it('fails closed on malformed oversized or unknown-version exception documents', function (string $value) {
+    expect(redactor()->value('exception.chain', $value))->toBe('[REDACTED]');
+})->with([
+    '{"version":1,"exceptions":[',
+    '{"version":2,"exceptions":[]}',
+    str_repeat('x', 1_048_577),
+]);
 
 it('replaces values whose key segments match a sensitive word', function (string $key) {
     expect(redactor()->value($key, 'hunter2'))->toBe('[REDACTED]');
@@ -82,7 +110,8 @@ it('runs the custom hook last and survives a broken one', function () {
         throw new RuntimeException('broken hook');
     });
 
-    expect($redactor->value('other.field', 'still kept'))->toBe('still kept');
+    expect($redactor->value('other.field', 'must be withheld'))->toBe('[REDACTED]')
+        ->and($redactor->value('exception.chain', ExceptionAttributes::from(new RuntimeException('private'))['exception.chain']))->toBe('[REDACTED]');
 });
 
 it('skips patterns that fail to compile', function () {

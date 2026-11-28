@@ -80,6 +80,12 @@ not flagged). Pagination is never flagged.
 Set `instrument.query_origin` to `all` locally if you want the app line on
 every query span, not only the flagged ones.
 
+For failed or slow outgoing HTTP calls, read the CLIENT span's exception events alongside `url.full`, `server.address`, `server.port`, method and transport timings. Guzzle transfer stats correct the destination after request-middleware rewrites when available. A missing error log does not mean there is no exception event. Keep redaction enabled; PHP argument capture is not needed to record a destination. A timeout alone does not identify DNS or the remote service as its cause. See `docs/core-concepts/traces.md#outgoing-http-failure-context`.
+
+For exception frames and causes, prefer the versioned `exception.chain` JSON over the capped stack text. Check `truncated`, each exception's `frames_omitted`, and `fields_omitted` before calling it complete; the attribute may instead contain a redaction marker. When wrapping, pass `previous: $error`; telemetry cannot recover a discarded cause. See `docs/core-concepts/traces.md#exception-frames-and-causes` for the wire format and limits. For missing arguments, read its opt-in section: capture needs both SDK configuration (enabled plus exact parameter-name allowlist) and `zend.exception_ignore_args=0` in the capturing PHP process. Check `arguments_status` and omission markers; do not weaken redaction or promise local-variable/closure capture. Leave PHP argument collection disabled when it is not needed.
+
+For HTTP groups, inspect `exception.destination` and `exception.failure`: the SDK separates typed origins and failure signals as well as class/callsite. An `unknown` origin is not evidence of a shared destination. Older stored groups are not backfilled. See `docs/core-concepts/traces.md#http-exception-grouping` before interpreting a change in group IDs as a new failure.
+
 ## 4. Compare before and after
 
 Label the request instead of copying trace ids:
