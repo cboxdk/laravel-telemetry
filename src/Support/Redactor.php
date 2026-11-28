@@ -935,6 +935,10 @@ final class Redactor implements RedactsTelemetry
             return $this->replacement;
         }
 
+        if ($key === 'exception.chain') {
+            return $this->exceptionChain($value);
+        }
+
         // Redact first, truncate after. The other order is what I
         // shipped and it was wrong: cutting at a fixed byte can remove
         // the very character a rule needs. Pad so that
@@ -987,10 +991,57 @@ final class Redactor implements RedactsTelemetry
         }
 
         if ($this->custom !== null) {
-            $value = FailSafe::guard(fn (): string => ($this->custom)($key, $value) ?? $value) ?? $value;
+            $value = FailSafe::guard(fn (): string => ($this->custom)($key, $value) ?? $value) ?? $this->replacement;
         }
 
         return $this->cap($value);
+    }
+
+    /**
+     * Only this SDK-owned, versioned document gets a structural pass. Applying
+     * the generic cap to its JSON would hide later frames/causes and break JSON.
+     * Each leaf still receives the normal rules, custom hook and string cap.
+     */
+    private function exceptionChain(string $value): string
+    {
+        if (strlen($value) > ExceptionAttributes::MAX_CHAIN_BYTES) {
+            return $this->replacement;
+        }
+        $chain = json_decode($value, true, 16);
+        if (! is_array($chain) || ($chain['version'] ?? null) !== 1 || ! is_array($chain['exceptions'] ?? null)) {
+            return $this->replacement;
+        }
+        $encoded = json_encode($this->exceptionFields($chain), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (! is_string($encoded)) {
+            return $this->replacement;
+        }
+        if ($this->custom !== null) {
+            $encoded = FailSafe::guard(fn (): string => ($this->custom)('exception.chain', $encoded) ?? $encoded) ?? $this->replacement;
+        }
+
+        return strlen($encoded) <= ExceptionAttributes::MAX_CHAIN_BYTES ? $encoded : $this->replacement;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $fields
+     * @return array<array-key, mixed>
+     */
+    private function exceptionFields(array $fields): array
+    {
+        foreach ($fields as $key => $value) {
+            // Reuse exception.message/file policies for every cause, not only
+            // the wrapper. Other fields live under the structured namespace.
+            $name = in_array($key, ['message', 'file', 'type', 'source'], true)
+                ? 'exception.'.$key : 'exception.chain.'.$key;
+            $fields[$key] = match (true) {
+                $this->keyIsSensitive($name) => $this->replacement,
+                is_array($value) => $this->exceptionFields($value),
+                is_string($value) => $this->value($name, $value),
+                default => $value,
+            };
+        }
+
+        return $fields;
     }
 
     /**

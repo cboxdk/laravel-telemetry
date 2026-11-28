@@ -80,6 +80,7 @@ use Cbox\Telemetry\Native\NullRuntime;
 use Cbox\Telemetry\Providers\SystemMetricsProvider;
 use Cbox\Telemetry\Support\Baggage;
 use Cbox\Telemetry\Support\Cast;
+use Cbox\Telemetry\Support\ExceptionArguments;
 use Cbox\Telemetry\Support\ExceptionAttributes;
 use Cbox\Telemetry\Support\FailSafe;
 use Cbox\Telemetry\Support\GeoResolver;
@@ -190,6 +191,12 @@ class TelemetryServiceProvider extends ServiceProvider
             ),
         );
 
+        $this->app->singleton(ExceptionArguments::class, fn (Application $app) => new ExceptionArguments(
+            enabled: Cast::flag($app->make('config')->get('telemetry.instrument.exception_arguments', false)),
+            allowlist: Cast::stringList($app->make('config')->get('telemetry.instrument.exception_argument_allowlist', [])),
+            redactor: $app->make(RedactsTelemetry::class),
+        ));
+
         $this->app->singleton(Registry::class, function (Application $app) {
             /** @var list<float> $buckets */
             $buckets = $app->make('config')->get('telemetry.default_buckets', []);
@@ -217,6 +224,9 @@ class TelemetryServiceProvider extends ServiceProvider
                 maxBuffer: Cast::int($config->get('telemetry.traces.max_buffer'), 5000),
                 maxBufferBytes: Cast::int($config->get('telemetry.traces.max_buffer_bytes'), 33_554_432),
                 alwaysSampleErrors: $enabled && (bool) $config->get('telemetry.traces.always_sample_errors', true),
+                basePath: $app->basePath(),
+                exceptionSource: (bool) $config->get('telemetry.instrument.exception_source', false),
+                exceptionArguments: $app->make(ExceptionArguments::class),
             );
 
             if ($enabled && $config->get('telemetry.instrument.resources', true)) {
@@ -579,6 +589,9 @@ class TelemetryServiceProvider extends ServiceProvider
                     new TelemetryLogHandler(
                         fn (): TelemetryManager => $app->make(TelemetryManager::class),
                         $config['level'] ?? Level::Debug,
+                        basePath: $app->basePath(),
+                        exceptionSource: (bool) $app->make('config')->get('telemetry.instrument.exception_source', false),
+                        exceptionArguments: $app->make(ExceptionArguments::class),
                     ),
                 ]);
             });
@@ -1435,6 +1448,7 @@ class TelemetryServiceProvider extends ServiceProvider
                             $e,
                             $app->basePath(),
                             (bool) $config->get('telemetry.instrument.exception_source', false),
+                            $app->make(ExceptionArguments::class),
                         );
 
                         // Who hit it: the authenticated user, so issue

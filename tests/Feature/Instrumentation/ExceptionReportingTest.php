@@ -5,8 +5,12 @@ declare(strict_types=1);
 use Cbox\Telemetry\Facades\Telemetry;
 use Cbox\Telemetry\Testing\CollectingExporter;
 use Cbox\Telemetry\Tracing\SpanStatus;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function () {
     $this->collector = new CollectingExporter;
@@ -102,4 +106,68 @@ it('annotates but does not fail the active span for a handled report()', functio
     // The span carries the exception event but stays OK (the request succeeded).
     expect(collect($span->events())->contains(fn ($e) => $e->name === 'exception'))->toBeTrue()
         ->and($span->status())->not->toBe(SpanStatus::Error);
+});
+
+it('does not lose a later exception when PHP reuses an object id', function () {
+    $span = Telemetry::span('independent failures');
+    for ($i = 0; $i < 3; $i++) {
+        $span->recordException(new RuntimeException('failure '.$i));
+    }
+    $span->end();
+    Telemetry::flush();
+    $work = collect($this->collector->batches())->flatMap(fn ($batch) => $batch->spans)->firstWhere('name', 'independent failures');
+    expect(collect($work->events())->map(fn ($event) => $event->attributes['exception.message'])->all())
+        ->toBe(['failure 0', 'failure 1', 'failure 2']);
+});
+
+it('preserves the same redacted frames and causes through report span and log capture', function () {
+    config()->set('logging.channels.telemetry', ['driver' => 'telemetry', 'level' => 'debug']);
+    $error = new RuntimeException('wrapper', 17, new LogicException('https://user:cause-secret@upstream.example/path?token=query-secret', 29));
+    $span = Telemetry::span('capture paths');
+    report($error);
+    Log::channel('telemetry')->error('explicit log', ['exception' => $error]);
+    $span->end();
+    Telemetry::flush();
+
+    $report = exceptionEvents($this->collector)->first();
+    $log = collect($this->collector->batches())->flatMap(fn ($batch) => $batch->events)->firstWhere('name', 'explicit log');
+    $work = collect($this->collector->batches())->flatMap(fn ($batch) => $batch->spans)->firstWhere('name', 'capture paths');
+    $event = collect($work->events())->firstWhere('name', 'exception');
+    $json = $report->attributes['exception.chain'];
+    $chain = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($log->attributes['exception.chain'])->toBe($json)
+        ->and($event->attributes['exception.chain'])->toBe($json)
+        ->and($log->attributes['exception.group'])->toBe($report->attributes['exception.group'])
+        ->and($chain['exceptions'][1]['code'])->toBe(29)
+        ->and($chain['exceptions'][1]['frames'][0]['line'])->toBe($error->getPrevious()->getLine())
+        ->and($json)->not->toContain('cause-secret', 'query-secret')
+        ->and($event->attributes)->not->toHaveKey('exception.source');
+});
+
+it('exports destination-separated groups consistently on reports logs and span events', function () {
+    config()->set('logging.channels.telemetry', ['driver' => 'telemetry', 'level' => 'debug']);
+    // An incoming request is not the failed outgoing destination.
+    Telemetry::context(['url.full' => 'https://incoming.example/checkout']);
+    foreach (['payments.example', 'inventory.example', 'payments.example'] as $host) {
+        $error = new ConnectionException('connection failed', 0,
+            new ConnectException('DNS failed', new Request('POST', 'https://user:secret@'.$host.'/orders?token=secret'), handlerContext: ['errno' => 6]));
+        $span = Telemetry::span('outbound failure');
+        report($error);
+        Log::channel('telemetry')->error('explicit failure', ['exception' => $error]);
+        $span->end();
+    }
+    Telemetry::flush();
+
+    $reports = exceptionEvents($this->collector)->pluck('attributes')->all();
+    $logs = collect($this->collector->batches())->flatMap(fn ($b) => $b->events)->where('name', 'explicit failure')->pluck('attributes')->all();
+    $spanEvents = collect($this->collector->batches())->flatMap(fn ($b) => $b->spans)->where('name', 'outbound failure')->flatMap(fn ($span) => $span->events())->pluck('attributes')->all();
+    $groups = array_column($reports, 'exception.group');
+    expect($reports)->toHaveCount(3)
+        ->and($groups[0])->toBe($groups[2])->not->toBe($groups[1])
+        ->and(array_column($logs, 'exception.group'))->toBe($groups)
+        ->and(array_column($spanEvents, 'exception.group'))->toBe($groups)
+        ->and(array_column($reports, 'exception.destination'))->toBe(['https://payments.example:443', 'https://inventory.example:443', 'https://payments.example:443'])
+        ->and(array_column($logs, 'exception.failure'))->toBe(['curl:6', 'curl:6', 'curl:6'])
+        ->and(json_encode([$reports, $logs, $spanEvents]))->not->toContain('user:secret', 'token=secret');
 });

@@ -142,6 +142,85 @@ even when every query in it was fast.
 Root spans also count slow queries (≥ `traces.details.slow_span_ms`) as
 `db.query.slow.count`, so "which traces have a slow query" is one search.
 
+## Exception frames and causes
+
+`report($exception)`, span exception events and a `Throwable` passed to the telemetry log channel use the same capture projection. Alongside `exception.type`, `exception.message`, `exception.file`, `exception.line`, `exception.stacktrace` and the existing fingerprint, they emit **`exception.chain`**: a JSON string in an OTLP string attribute. This is an SDK extension, not an OpenTelemetry semantic convention. Existing consumers can keep reading the flat fields.
+
+The version 1 document contains:
+
+- `version: 1`, `exceptions` (outermost first, following PHP's `getPrevious()`), `truncated` (more causes exist beyond the capture limit), and `fields_omitted` (strings refused by the capture byte budget).
+- Each exception has `type`, `message`, `code`, `frames` and `frames_omitted`.
+- Each frame has its original `index`, `file`, `line`, `class`, `function`, `call_type` (`->` or `::` when present), and `in_app`. Index 0 is the throw site, without an inferred function; later frames describe PHP callsites. Missing runtime fields are null. Paths under the application root are relative. Vendor files and files outside the configured app root are not `in_app`; standalone tracers without a root can only apply the vendor heuristic.
+
+Capture is bounded at **8 exceptions and 64 frames per exception, including the throw site**. For deeper stacks it keeps the first 32, last 31, and first application frame; if that app frame is already retained, the next head frame fills the remaining slot. Indices and `frames_omitted` expose the gaps. A truncated cause chain does not identify the ultimate root exception. A string over 16 KiB or beyond the chain's shared 64 KiB string budget is replaced whole with `[omitted: capture byte limit]`, never sliced before redaction. An oversized outer message uses that marker in the flat field too, so it cannot consume the span's entire event budget.
+
+The built-in redactor processes the document's individual string values before re-encoding valid JSON. The usual `redaction.max_value_length` (default 4096 bytes) applies per string, not to the JSON document. `exception.message`, `exception.file` and `exception.type` policies and custom hooks apply to those fields in every cause; other fields use `exception.chain.<field>`. The custom `exception.chain` hook can withhold the whole document. Malformed/unknown-version documents, or documents exceeding 1 MiB before or after redaction, are replaced with the configured redaction marker. Consumers must allow a redaction marker instead of JSON. A replacement `RedactsTelemetry` implementation must implement equivalent structural handling if it wants to preserve the document.
+
+**Arguments are off by default**, even with `zend.exception_ignore_args=0`; see the explicit opt-in below. Objects, local variables and automatic SQL binding capture are not supported. The compatibility `exception.stacktrace` always omits arguments and retains the normal text cap. Do not disable redaction to recover frames. The existing `instrument.exception_source` opt-in attaches source around the outer throw site on report, span and log capture; it is off by default, and does not attach source to every frame or cause. Source may itself contain sensitive literals.
+
+Preserve the cause when wrapping an exception:
+
+```php
+catch (ConnectionException $error) {
+    throw new ProviderUnavailable('Provider could not be reached.', previous: $error);
+}
+```
+
+Capture cannot reconstruct a cause the application discarded, historical frames never exported, or spans removed by sampling/buffer limits. It does not deduplicate log and span observations, integrate a source repository, or supply an occurrence browser. Multiple unrelated throwables in one log context are not a cause chain; use the PSR-3 `exception` field for the exception being reported.
+
+### Opt-in exception arguments
+
+Three settings are required. In the **PHP process that constructs the exception**, set `zend.exception_ignore_args=0`. In the application's environment, set `TELEMETRY_INSTRUMENT_EXCEPTION_ARGUMENTS=true`. In the existing `instrument` block of `config/telemetry.php`, choose exact parameter names (without `$`):
+
+```php
+'exception_arguments' => env('TELEMETRY_INSTRUMENT_EXCEPTION_ARGUMENTS', false),
+'exception_argument_allowlist' => ['url', 'attempt', 'region'],
+```
+
+An empty allowlist captures no argument values. Names apply to every resolvable function/method, including vendor code; there are no wildcards or class-specific rules. Prefer narrow names over `data`, `payload` or `value`. Review their meaning throughout the app before enabling them. Redaction is a safeguard, not proof that arbitrary business data is non-sensitive. Use the configured personal-data detectors and `Telemetry::redactUsing()` for application-specific rules. Configure the hook before capturing exceptions; argument leaves use keys such as `exception.argument.url` and `exception.argument.payload.order`. The normal export-time redaction still runs afterwards.
+
+The SDK never changes PHP ini. Rebuild cached app configuration and restart the relevant PHP workers after an approved configuration change; changing CLI ini alone does not change FPM, Octane or queue workers. `0` makes PHP retain arguments in memory, potentially for the lifetime of the throwable, and other loggers/debuggers can still access those raw values. SDK redaction does not change that PHP behavior. Leave `zend.exception_ignore_args=1` when argument capture is not needed. Neither setting provides arbitrary local variables.
+
+Each retained frame gains an optional `arguments` list of `{name, value}` records and `arguments_status`. Names come from reflection, never guessed from position alone. Variadic values repeat the declared variadic parameter name, in trace order. PHP-normalized named calls are supported. Closures or other unresolvable callables expose no argument values. Consumers that do not render these additive fields can keep reading the existing v1 document.
+
+- `captured`: the available argument list was projected; individual values may still be redacted or omitted.
+- `unavailable`: PHP supplied no `args` field, normally because `zend.exception_ignore_args=1` when the exception was constructed. This is not an empty argument list.
+- `throw_site`: synthetic frame zero has no function arguments.
+- `unresolved`: parameter names could not be resolved safely.
+- `limited`: the frame/document argument item budget was reached.
+- `withheld`: reflection or a replacement redactor failed; the frame's arguments were withheld. A throwing built-in custom hook replaces the affected value with the redaction marker instead.
+
+`#[SensitiveParameter]` and `SensitiveParameterValue` are always redacted, never unwrapped. Built-in credential-name, credential-shape and string rules run **before arguments enter telemetry buffers**, even if normal redaction is disabled or its defaults replaced. The application's redactor runs next. Sensitive parent keys hide entire nested arrays. Objects and resources are represented only by omission markers: no properties, `__toString()`, `jsonSerialize()` or other application methods run. Arrays are bounded to two levels and 16 entries per array; a wider array is refused whole. Non-finite numbers are omitted.
+
+Capture is bounded to 16 arguments per frame and 128 argument/array items across the document, with a separate 8 KiB argument-string budget so arguments cannot consume the ordinary frames/messages budget. Raw strings over 16 KiB are refused whole **before** redaction rather than cut through a secret. Accepted strings are redacted before length caps. Omission markers explain byte, item and depth limits. Argument capture does not affect fingerprints or recover older uncaptured values. This is a data-capture contract, not a promise that every downstream UI renders arguments.
+
+## HTTP exception grouping
+
+`exception.group` retains the outer exception class and application callsite. For Guzzle connection/request exceptions and Laravel HTTP response exceptions, it also includes the outgoing **scheme, lowercase host and effective port**, plus a failure signal. The first supported exception within the captured eight-cause window supplies this evidence. Laravel response exceptions use the response's effective URI; Guzzle exceptions use their own request, including when retained as a wrapper's `previous` cause. No ambient incoming request or URL in free-text messages is treated as an outgoing destination.
+
+The SDK emits `exception.destination` (for example `https://payments.example:443`) and `exception.failure` (`curl:6`, `http:503`, or `type:<exception-class>` when neither cURL errno nor response status is available). Guzzle 7 supplies handler context; without it, the SDK recognizes only the exact `cURL error N: ` prefix on a typed Guzzle exception, including Guzzle 8. Other PSR-18 request/network exceptions supply their request origin and use the exception class as the failure signal. These are SDK extension attributes, not OpenTelemetry semantic conventions. Credentials, path, query and fragment do not enter the group identity. Default ports, hostname case and a trailing DNS dot normalize to the same origin. Different origins, cURL error numbers or response statuses remain separate even at the same callsite. A shared group is a debugging bucket, not proof of a shared root cause.
+
+A supported HTTP exception without a usable absolute HTTP(S) URI gets destination `unknown`; it is not merged with a known origin. Other exceptions keep their previous fingerprint. Missing/discarded causes, unsupported clients and text-only historical errors cannot be split reliably by destination. Preserve `previous` and use the normal HTTP instrumentation; `zend.exception_ignore_args=0` is neither required nor used for grouping. Argument capture is a separate opt-in and never supplies grouping identity.
+
+**Upgrade behavior:** newly captured supported HTTP exceptions get new group IDs. Existing stored records, group links and issue state are not rewritten or migrated; historical mixed groups remain historical. Self-hosted readers consume the emitted key directly. There is no new storage schema or backfill requirement, and browser exception grouping is unchanged.
+
+## Outgoing HTTP failure context
+
+An outgoing Laravel `Http` call records its exception on the CLIENT span. Read that
+span's `url.full`, `server.address`, `server.port`, `url.scheme` and
+`http.request.method` together with its exception event. When Guzzle transfer stats
+contain the sent request, these fields follow request-middleware rewrites, including
+scheme/port/query-only changes and failed connections. Without transfer stats the
+initial request remains the available evidence. Redirect hops are separate spans.
+
+The corrected URL passes the same redaction at export as other span attributes;
+keep redaction enabled. PHP exception arguments are not required for destination
+capture. DNS/TCP/TLS timings are recorded when the transport provides them, but a
+timeout does not by itself prove DNS failure or a particular remote root cause.
+`instrument.http_client_origin=flagged` concerns N+1 callsites, not every failed call.
+The SDK does not guarantee that a log record accompanies each exception span-event;
+a backend showing only error logs will miss some failed calls.
+
 ## N+1 outgoing calls
 
 The same loop that runs a query per row can make an API call per row:
