@@ -135,8 +135,11 @@ final class RedisInstrumentation
             $telemetry->counter('redis.commands', 'Redis commands executed')
                 ->inc(1, ['command' => strtoupper($event->command), 'connection' => $event->connectionName]);
 
+            // Laravel types the duration as nullable; an unknown one adds nothing.
+            $ms = max(0.0, $event->time ?? 0.0);
+
             $telemetry->tracer()->bumpStat('redis.command.count', 1);
-            $telemetry->tracer()->bumpStat('redis.command.time_ms', $event->time);
+            $telemetry->tracer()->bumpStat('redis.command.time_ms', $ms);
 
             if ($telemetry->currentSpan()?->sampled !== true) {
                 return;
@@ -146,7 +149,7 @@ final class RedisInstrumentation
 
             $telemetry->tracer()->recordSpan(
                 'redis '.strtoupper($event->command),
-                max(0.0, (float) $event->time),
+                $ms,
                 array_filter([
                     'db.system.name' => 'redis',
                     'db.operation.name' => strtoupper($event->command),
