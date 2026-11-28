@@ -7,8 +7,8 @@ use Cbox\Telemetry\Support\ExceptionAttributes;
 use Cbox\Telemetry\Support\Redactor;
 use Cbox\Telemetry\Tests\Fixtures\ArgumentFailure;
 use Cbox\Telemetry\Tracing\Tracer;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use GuzzleHttp\TransferStats;
@@ -54,7 +54,8 @@ it('makes paths project-relative when a base path is given', function () {
 
 it('separates HTTP destinations and failure signals without fragmenting equivalent origins', function () {
     $capture = static fn (string $url, int $errno = 6) => ExceptionAttributes::from(new ConnectionException(
-        'same wrapper message', 0, new ConnectException('transport failed', new Request('GET', $url), handlerContext: ['errno' => $errno]),
+        // Guzzle 8 has no handler context; both majors keep this message prefix.
+        'same wrapper message', 0, new ConnectException(($errno > 0 ? "cURL error {$errno}: " : '').'transport failed', new Request('GET', $url)),
     ));
     $a = $capture('https://user:secret@PAYMENTS.example:443/orders/1?token=one#fragment');
     $equivalent = $capture('https://payments.example./orders/2?token=two');
@@ -90,7 +91,7 @@ it('uses the effective response destination and status for HTTP response excepti
         ->and($a['exception.group'])->not->toBe($capture(null, 503)['exception.group'])
         ->and($capture(null, 503)['exception.destination'])->toBe('unknown');
 
-    $guzzle = ExceptionAttributes::from(new GuzzleRequestException('failed', new Request('GET', 'https://api.example'), new PsrResponse(502)));
+    $guzzle = ExceptionAttributes::from(new BadResponseException('failed', new Request('GET', 'https://api.example'), new PsrResponse(502)));
     expect($guzzle['exception.destination'])->toBe('https://api.example:443')
         ->and($guzzle['exception.failure'])->toBe('http:502');
 });

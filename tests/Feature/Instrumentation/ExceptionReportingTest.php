@@ -151,7 +151,7 @@ it('exports destination-separated groups consistently on reports logs and span e
     Telemetry::context(['url.full' => 'https://incoming.example/checkout']);
     foreach (['payments.example', 'inventory.example', 'payments.example'] as $host) {
         $error = new ConnectionException('connection failed', 0,
-            new ConnectException('DNS failed', new Request('POST', 'https://user:secret@'.$host.'/orders?token=secret'), handlerContext: ['errno' => 6]));
+            new ConnectException('cURL error 6: DNS failed', new Request('POST', 'https://user:secret@'.$host.'/orders?token=secret')));
         $span = Telemetry::span('outbound failure');
         report($error);
         Log::channel('telemetry')->error('explicit failure', ['exception' => $error]);
