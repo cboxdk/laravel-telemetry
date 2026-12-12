@@ -57,18 +57,57 @@ final class MailInstrumentation implements ManagesRequestState
     private function sending(MessageSending $event): void
     {
         FailSafe::guard(function () use ($event) {
+            $mailer = $event->data['mailer'] ?? null;
+            $config = is_string($mailer) ? $this->configured($mailer) : null;
+
             $this->sending[spl_object_id($event->message)] = $this->telemetry()->tracer()->startSpan(
                 'mail.send',
                 SpanKind::Client,
                 [
                     'mail.subject' => (string) $event->message->getSubject(),
                     'mail.recipients' => count($event->message->getTo()),
+                    ...(is_string($mailer) ? ['mail.mailer' => $mailer] : []),
+                    ...(is_string($config['transport'] ?? null) ? ['mail.transport' => $config['transport']] : []),
                     ...($this->recipients ? $this->addresses($event->message) : []),
                 ],
             );
 
-            $this->observe($event->data['mailer'] ?? null);
+            if ($config !== null) {
+                $this->observe($mailer);
+            }
         });
+    }
+
+    /**
+     * The mail.mailers entry for a mailer name, or null when the app does not
+     * configure one by that name. Mail::build() sends through a mailer named
+     * "ondemand" (or whatever name it was given) that exists only for that
+     * send: asking the manager for it by name throws, and the manager has no
+     * other way to hand it back, so its transport is not wrapped.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function configured(string $mailer): ?array
+    {
+        if (! $this->container->bound('config')) {
+            return null;
+        }
+
+        $config = $this->container->make('config');
+
+        // Laravel <= 6 style config: one top-level mail block serves every name.
+        $entry = $config->get('mail.driver') ? $config->get('mail') : $config->get("mail.mailers.{$mailer}");
+
+        if (! is_array($entry)) {
+            return null;
+        }
+
+        // The legacy block names its transport "driver".
+        if (! isset($entry['transport']) && isset($entry['driver'])) {
+            $entry['transport'] = $entry['driver'];
+        }
+
+        return $entry;
     }
 
     /**
