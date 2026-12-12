@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Cbox\Telemetry\Facades\Telemetry;
 use Cbox\Telemetry\Instrumentation\ObservedTransport;
+use Cbox\Telemetry\Support\FailSafe;
 use Cbox\Telemetry\Tracing\Span;
 use Cbox\Telemetry\Tracing\SpanStatus;
 use Illuminate\Mail\Transport\ArrayTransport;
@@ -96,6 +97,39 @@ it('leaves the array transport alone, so tests still read mail off it', function
     expect(Mail::mailer('array')->getSymfonyTransport())->toBeInstanceOf(ArrayTransport::class);
     Telemetry::assertSpanRecorded('mail.send', fn (Span $s): bool => $s->status() === SpanStatus::Ok);
     Telemetry::assertCounterIncremented('mail.sent');
+});
+
+it('sends through an on-demand mailer without reporting it as an undefined mailer', function () {
+    config()->set('mail.default', 'refusing');
+    $reported = [];
+    FailSafe::handleExceptionsUsing(static function (Throwable $e) use (&$reported): void {
+        $reported[] = $e->getMessage();
+    });
+
+    try {
+        // Mail::build() names its mailer "ondemand", which is not in mail.mailers.
+        Mail::build(['transport' => 'array'])->raw('Hi', fn ($m) => $m->from('shop@example.test')->to('a@example.test')->subject('Order shipped'));
+    } finally {
+        FailSafe::handleExceptionsUsing(null);
+    }
+
+    expect($reported)->toBe([]);
+    // The default mailer is not mistaken for the one that sent.
+    expect(Mail::mailer('refusing')->getSymfonyTransport())->toBeInstanceOf(RefusingTransport::class);
+    Telemetry::assertSpanRecorded('mail.send', fn (Span $s): bool => $s->status() === SpanStatus::Ok
+        && $s->attributes()['mail.mailer'] === 'ondemand'
+        && ! array_key_exists('mail.transport', $s->attributes()));
+    Telemetry::assertCounterIncremented('mail.sent');
+});
+
+it('names the configured mailer and its transport on the span', function () {
+    try {
+        Mail::mailer('refusing')->raw('Hi', fn ($m) => $m->to('a@example.test'));
+    } catch (TransportException) {
+    }
+
+    Telemetry::assertSpanRecorded('mail.send', fn (Span $s): bool => $s->attributes()['mail.mailer'] === 'refusing'
+        && $s->attributes()['mail.transport'] === 'refusing');
 });
 
 it('puts a failed notification\'s exception on its span', function () {

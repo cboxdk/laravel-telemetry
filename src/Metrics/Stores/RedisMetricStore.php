@@ -825,7 +825,7 @@ final class RedisMetricStore implements BatchesWrites, ClaimsMetricExport, Metri
             $samples[] = new HistogramSample(
                 labels: Labels::decode(base64_decode($encoded, true) ?: '{}'),
                 bounds: $bounds,
-                bucketCounts: $data['bucketCounts'],
+                bucketCounts: array_values($data['bucketCounts']),
                 sum: $data['sum'],
                 count: $data['count'],
                 exemplar: $data['exemplar'],

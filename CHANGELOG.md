@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Mail sent through a mailer that is not in `mail.mailers`, such as `Mail::build()`'s
+  `ondemand` mailer, no longer reports "Mailer [ondemand] is not defined" on every send.
+  Its span and `mail.sent` count are recorded as before; only the transport-failure
+  wrapper is skipped, because Laravel cannot hand that mailer back by name.
+
+### Added
+
+- `mail.send` spans carry `mail.mailer` (the mailer name Laravel reports) and, for
+  configured mailers, `mail.transport` (such as `smtp` or `failover`).
+
 ## [3.10.0] - 2026-11-28
 
 ### Added
