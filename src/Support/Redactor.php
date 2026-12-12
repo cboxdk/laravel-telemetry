@@ -990,8 +990,10 @@ final class Redactor implements RedactsTelemetry
             $value = PersonalData::scrub($value, $this->personalData, $this->replacement);
         }
 
-        if ($this->custom !== null) {
-            $value = FailSafe::guard(fn (): string => ($this->custom)($key, $value) ?? $value) ?? $this->replacement;
+        $custom = $this->custom;
+
+        if ($custom !== null) {
+            $value = FailSafe::guard(fn (): string => $custom($key, $value) ?? $value) ?? $this->replacement;
         }
 
         return $this->cap($value);
@@ -1015,8 +1017,10 @@ final class Redactor implements RedactsTelemetry
         if (! is_string($encoded)) {
             return $this->replacement;
         }
-        if ($this->custom !== null) {
-            $encoded = FailSafe::guard(fn (): string => ($this->custom)('exception.chain', $encoded) ?? $encoded) ?? $this->replacement;
+        $custom = $this->custom;
+
+        if ($custom !== null) {
+            $encoded = FailSafe::guard(fn (): string => $custom('exception.chain', $encoded) ?? $encoded) ?? $this->replacement;
         }
 
         return strlen($encoded) <= ExceptionAttributes::MAX_CHAIN_BYTES ? $encoded : $this->replacement;

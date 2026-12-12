@@ -135,8 +135,9 @@ final class RedisInstrumentation
             $telemetry->counter('redis.commands', 'Redis commands executed')
                 ->inc(1, ['command' => strtoupper($event->command), 'connection' => $event->connectionName]);
 
-            // Laravel types the duration as nullable; an unknown one adds nothing.
-            $ms = max(0.0, $event->time ?? 0.0);
+            // Laravel documents the duration as float but its constructor
+            // accepts null; an unknown one adds nothing.
+            $ms = is_float($event->time) ? max(0.0, $event->time) : 0.0;
 
             $telemetry->tracer()->bumpStat('redis.command.count', 1);
             $telemetry->tracer()->bumpStat('redis.command.time_ms', $ms);

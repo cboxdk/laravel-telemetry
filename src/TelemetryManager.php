@@ -658,11 +658,13 @@ class TelemetryManager
      */
     public function resolveRequestName(mixed $request, mixed $response): ?string
     {
-        if ($this->requestNameResolver === null) {
+        $requestNameResolver = $this->requestNameResolver;
+
+        if ($requestNameResolver === null) {
             return null;
         }
 
-        $name = FailSafe::guard(fn () => ($this->requestNameResolver)($request, $response));
+        $name = FailSafe::guard(fn () => $requestNameResolver($request, $response));
 
         return is_string($name) && $name !== '' ? $name : null;
     }
@@ -700,11 +702,13 @@ class TelemetryManager
      */
     public function resolveRoute(mixed $request, mixed $response): ?string
     {
-        if ($this->routeResolver === null) {
+        $routeResolver = $this->routeResolver;
+
+        if ($routeResolver === null) {
             return null;
         }
 
-        $route = FailSafe::guard(fn () => ($this->routeResolver)($request, $response));
+        $route = FailSafe::guard(fn () => $routeResolver($request, $response));
 
         return is_string($route) && $route !== '' ? $route : null;
     }
@@ -733,11 +737,13 @@ class TelemetryManager
      */
     public function resolveRequestEnrichment(mixed $request, mixed $response): array
     {
-        if ($this->requestEnricher === null) {
+        $requestEnricher = $this->requestEnricher;
+
+        if ($requestEnricher === null) {
             return [];
         }
 
-        return FailSafe::guard(fn (): array => ($this->requestEnricher)($request, $response)) ?? [];
+        return FailSafe::guard(fn (): array => $requestEnricher($request, $response)) ?? [];
     }
 
     /**
@@ -772,11 +778,13 @@ class TelemetryManager
      */
     public function classifyCacheKey(string $store, string $key): ?string
     {
-        if ($this->cacheKeyClassifier === null) {
+        $cacheKeyClassifier = $this->cacheKeyClassifier;
+
+        if ($cacheKeyClassifier === null) {
             return null;
         }
 
-        $group = FailSafe::guard(fn () => ($this->cacheKeyClassifier)($store, $key));
+        $group = FailSafe::guard(fn () => $cacheKeyClassifier($store, $key));
 
         return is_string($group) ? $group : null;
     }
@@ -813,11 +821,13 @@ class TelemetryManager
      */
     public function classifyHttpHost(string $host): array
     {
-        if ($this->httpHostClassifier === null) {
+        $httpHostClassifier = $this->httpHostClassifier;
+
+        if ($httpHostClassifier === null) {
             return [true, $host];
         }
 
-        $group = FailSafe::guard(fn () => ($this->httpHostClassifier)($host));
+        $group = FailSafe::guard(fn () => $httpHostClassifier($host));
 
         return is_string($group) && $group !== '' ? [true, $group] : [false, $host];
     }
@@ -881,11 +891,13 @@ class TelemetryManager
     {
         $job ??= 'unknown';
 
-        if ($this->jobClassifier === null) {
+        $jobClassifier = $this->jobClassifier;
+
+        if ($jobClassifier === null) {
             return $job;
         }
 
-        $group = FailSafe::guard(fn () => ($this->jobClassifier)($job));
+        $group = FailSafe::guard(fn () => $jobClassifier($job));
 
         return is_string($group) && $group !== '' ? $group : 'other';
     }
@@ -894,11 +906,13 @@ class TelemetryManager
     {
         $queue ??= 'default';
 
-        if ($this->queueClassifier === null) {
+        $queueClassifier = $this->queueClassifier;
+
+        if ($queueClassifier === null) {
             return $queue;
         }
 
-        $group = FailSafe::guard(fn () => ($this->queueClassifier)($queue));
+        $group = FailSafe::guard(fn () => $queueClassifier($queue));
 
         return is_string($group) && $group !== '' ? $group : 'other';
     }
@@ -927,11 +941,13 @@ class TelemetryManager
      */
     public function resolveRequestLabels(mixed $request): array
     {
-        if ($this->requestLabelResolver === null) {
+        $requestLabelResolver = $this->requestLabelResolver;
+
+        if ($requestLabelResolver === null) {
             return [];
         }
 
-        return FailSafe::guard(fn (): array => ($this->requestLabelResolver)($request)) ?? [];
+        return FailSafe::guard(fn (): array => $requestLabelResolver($request)) ?? [];
     }
 
     /**
@@ -1102,11 +1118,13 @@ class TelemetryManager
      */
     public function resolveUserAttributes(mixed $user, ?string $guard = null): array
     {
-        if ($this->userAttributeResolver === null) {
+        $userAttributeResolver = $this->userAttributeResolver;
+
+        if ($userAttributeResolver === null) {
             return [];
         }
 
-        return FailSafe::guard(fn (): array => ($this->userAttributeResolver)($user, $guard)) ?? [];
+        return FailSafe::guard(fn (): array => $userAttributeResolver($user, $guard)) ?? [];
     }
 
     /**
@@ -1133,11 +1151,13 @@ class TelemetryManager
      */
     public function resolveSessionId(Request $request): ?string
     {
-        if ($this->sessionResolver === null) {
+        $sessionResolver = $this->sessionResolver;
+
+        if ($sessionResolver === null) {
             return null;
         }
 
-        $id = FailSafe::guard(fn (): ?string => ($this->sessionResolver)($request));
+        $id = FailSafe::guard(fn (): ?string => $sessionResolver($request));
 
         return ($id === null || $id === '') ? null : $id;
     }
@@ -1169,11 +1189,13 @@ class TelemetryManager
      */
     public function resolveClientGeo(Request $request): array
     {
-        if ($this->clientGeoResolver === null) {
+        $clientGeoResolver = $this->clientGeoResolver;
+
+        if ($clientGeoResolver === null) {
             return [];
         }
 
-        return FailSafe::guard(fn (): array => ($this->clientGeoResolver)($request)) ?? [];
+        return FailSafe::guard(fn (): array => $clientGeoResolver($request)) ?? [];
     }
 
     /*
